@@ -18,6 +18,7 @@
 
 #include "DrmConnector.h"
 
+#include <cutils/properties.h>
 #include <xf86drmMode.h>
 
 #include <array>
@@ -158,6 +159,19 @@ std::string DrmConnector::GetName() const {
 }
 
 int DrmConnector::UpdateModes() {
+  char value[PROPERTY_VALUE_MAX];
+  uint32_t xres = 0, yres = 0, rate = 0;
+  if (property_get("debug.drm.mode.force", value, NULL)) {
+    // parse <xres>x<yres>[@<refreshrate>]
+    if (sscanf(value, "%dx%d@%d", &xres, &yres, &rate) != 3) {
+      rate = 0;
+      if (sscanf(value, "%dx%d", &xres, &yres) != 2) {
+        xres = yres = 0;
+      }
+    }
+    ALOGI_IF(xres && yres, "force mode to %dx%d@%dHz", xres, yres, rate);
+  }
+
   auto conn = MakeDrmModeConnectorUnique(*drm_->GetFd(), GetId());
   if (!conn) {
     ALOGE("Failed to get connector %d", GetId());
@@ -176,7 +190,14 @@ int DrmConnector::UpdateModes() {
     }
 
     if (!exists) {
+      DrmMode m(&connector_->modes[i]);
+      if (xres && yres) {
+        if (m.GetRawMode().hdisplay != xres || m.GetRawMode().vdisplay != yres ||
+              (rate && uint32_t(m.GetVRefresh()) != rate))
+          continue;
+      }
       modes_.emplace_back(&connector_->modes[i]);
+      ALOGD("add new mode %dx%d@%.1f for connector %d", m.GetRawMode().hdisplay, m.GetRawMode().vdisplay, m.GetVRefresh(), GetId());
     }
   }
 
